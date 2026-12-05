@@ -85,7 +85,9 @@ def build_prompt(text: str, ts: str, media: list[str] | None = None) -> str:
         parts.append(f"\n【对方发来 {len(media)} 张图片，已解密落盘，用 Read 工具直接看文件】：")
         parts.extend(f"- {p}" for p in media)
     parts.append(
-        "\n（你在微信里收到这条消息，正文会原样发回对方微信。"
+        "\n（你在微信里收到这条即时消息，正文会原样发回对方微信。"
+        "只回答这一条：不要读取或处理 inbox.jsonl、不要执行定时巡检、"
+        "不要补发历史图片或旧结果——那是别的会话的活，重复了微信里会刷屏。"
         "直接给回答，不要展示工具调用过程；回答控制在 1200 字内。"
         "要发图片，运行："
         r"D:\Tools\wechat-bridge\.venv\Scripts\python.exe "
