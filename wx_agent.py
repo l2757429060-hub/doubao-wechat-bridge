@@ -146,10 +146,19 @@ def handle(rec: dict, resume: bool) -> bool:
     ts = rec.get("ts") or ""
     media = rec.get("media") or []
     act = session_router.active()
-    sid = act.get("session_id") if act else ""
+    if act:
+        sid = act.get("session_id") or ""
+        title = act.get("title") or ""
+        switched = True
+    else:
+        # 没手动切会话时，默认钉在微信专用常驻会话，不再用 -c 追目录里最近那条
+        pin = session_router.pinned()
+        sid = pin.get("session_id") or ""
+        title = pin.get("title") or "微信常驻会话"
+        switched = False
     log(
         f"处理 {rec.get('mid')} action={rec.get('action')} 字数={len(text)} 附件={len(media)}"
-        + (f" 会话={act.get('title')}({sid})" if sid else " 会话=默认")
+        + (f" 会话={title}({sid})" if sid else " 会话=默认")
     )
     prompt = build_prompt(text, ts, media)
     ok, out, err = call_cli(prompt, resume, sid)
@@ -158,8 +167,12 @@ def handle(rec: dict, resume: bool) -> bool:
         # 那条会话被归档/删除/换设备时，退回默认会话，别让消息掉地上
         log(f"指定会话续接失败（{err[:120]}），退回默认会话")
         if any(k in err for k in ("not_found", "不存在", "没有可续接", "archived", "归档")):
-            session_router.clear_active()
-            note = f"（原会话 {act.get('title') or sid} 已失效，已自动退回默认会话）\n"
+            if switched:
+                session_router.clear_active()
+                note = f"（原会话 {title or sid} 已失效，已自动退回微信常驻会话）\n"
+            else:
+                session_router.clear_pinned()
+                note = f"（常驻会话 {sid} 已失效，已解除钉定，本次走目录会话）\n"
         sid = ""
         ok, out, err = call_cli(prompt, resume, "")
     if not ok and resume:
@@ -171,8 +184,7 @@ def handle(rec: dict, resume: bool) -> bool:
         send_wx(f"豆包端这条没跑通（{err[:80] or '无输出'}），你再发一次试试。")
         return False
     log(f"CLI 返回 {len(out)} 字")
-    if sid and act:
-        title = act.get("title") or "指定会话"
+    if sid and switched:
         short = title if len(title) <= 12 else title[:11] + "…"
         out = f"〔{short}〕\n{out}"
     if note:
