@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parent
 DOUBAO_EXE = Path(r"C:\Users\27574\AppData\Local\doubao_cli\app\current\doubao.exe")
 CACHE_FILE = ROOT / "sessions_cache.json"
 ACTIVE_FILE = ROOT / "active_session.json"
+PIN_FILE = ROOT / "bridge_session.json"
 
 CACHE_TTL = 300        # 列表缓存 5 分钟
 LIST_LIMIT = 40        # 默认列多少条
@@ -144,6 +145,37 @@ def clear_active() -> None:
         pass
 
 
+def pinned() -> dict:
+    """微信专用常驻会话（bridge_session.json）；空 dict 表示还没钉。"""
+    if not PIN_FILE.exists():
+        return {}
+    try:
+        data = json.loads(PIN_FILE.read_text("utf-8"))
+        return data if data.get("session_id") else {}
+    except Exception:
+        return {}
+
+
+def clear_pinned() -> None:
+    try:
+        PIN_FILE.unlink()
+    except FileNotFoundError:
+        pass
+
+
+def set_pinned(session_id: str, title: str = "") -> None:    PIN_FILE.write_text(
+        json.dumps(
+            {
+                "session_id": session_id,
+                "title": title,
+                "set_at": datetime.now().isoformat(timespec="seconds"),
+            },
+            ensure_ascii=False,
+        ),
+        "utf-8",
+    )
+
+
 # ── 文案 ────────────────────────────────────────────
 
 def _short(title: str, n: int = TITLE_MAX) -> str:
@@ -163,7 +195,7 @@ def format_list(rows: list[dict] | None = None, note: str = "") -> str:
     if not rows:
         return "没读到会话列表，可能是 CLI 没登录或者网络不通。"
     cur = (active() or {}).get("session_id")
-    lines = [f"共 {len(rows)} 条会话，" + ("当前：▸ 标记" if cur else "当前：默认（bridge 目录）")]
+    lines = [f"共 {len(rows)} 条会话，" + ("当前：▸ 标记" if cur else "当前：微信常驻会话")]
     if note:
         lines.append(note)
     for i, s in enumerate(rows, 1):
@@ -176,7 +208,10 @@ def format_list(rows: list[dict] | None = None, note: str = "") -> str:
 def current_text() -> str:
     act = active()
     if not act:
-        return "当前走默认会话（bridge 目录里那条），想接别的发「列表」。"
+        pin = pinned()
+        if pin:
+            return f"当前走微信常驻会话 {_short(pin.get('title') or '微信常驻会话', 20)}（{pin['session_id']}），想接别的发「列表」。"
+        return "当前走默认会话（bridge 目录里那条，未钉常驻），想接别的发「列表」。"
     rows = list_sessions()
     title = act.get("title") or ""
     idx = ""
@@ -184,7 +219,7 @@ def current_text() -> str:
         if s["session_id"] == act["session_id"]:
             title = title or s["title"]
             idx = f"（第 {i} 条）"
-    return f"当前接的是 {_short(title, 20)} {idx}，发「默认」退回默认会话。"
+    return f"当前接的是 {_short(title, 20)} {idx}，发「默认」退回微信常驻会话。"
 
 
 def _find(arg: str, rows: list[dict]) -> dict | None:
@@ -240,7 +275,7 @@ def control(text: str) -> tuple[bool, str]:
 
     if OFF_PAT.match(raw):
         clear_active()
-        return True, "已退回默认会话（bridge 目录那条）。"
+        return True, "已退回微信常驻会话。"
 
     if HELP_PAT.match(raw):
         return True, (
