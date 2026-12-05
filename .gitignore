@@ -11,6 +11,8 @@ inbox_acked.json
 cmd_bot_state.json
 sessions_cache.json
 active_session.json
+bridge_session.json
+bridge_home/
 wx_agent_crash.log
 cmd_bot_crash.log
 
