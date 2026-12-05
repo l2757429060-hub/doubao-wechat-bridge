@@ -1,0 +1,29 @@
+# 凭据与大文件，绝不入库
+account.json
+qr.png
+*.log
+*.lock
+*.heartbeat
+
+# 运行时状态
+inbox.jsonl
+inbox_acked.json
+cmd_bot_state.json
+sessions_cache.json
+active_session.json
+wx_agent_crash.log
+cmd_bot_crash.log
+
+# 收下来的图片
+inbound_media/
+img_test_push.png
+
+# 备份与临时脚本
+*.bak
+*.bak-*
+tmp_*.py
+
+# python
+.venv/
+__pycache__/
+*.pyc
