@@ -8,6 +8,9 @@
 为什么用 -c：让同一个工作目录下的 CLI 会话连续，微信里就是一段连贯对话，
 而不是每条消息都从零开始。会话可以用 `doubao --list` / `--export` 复盘。
 
+如果 session_router.active() 有当前会话，就用 --resume <session_id> 打进那条，
+跨目录也能接；那条失效就自动退回默认会话。
+
 不处理 action=run_selection / train_status / status 这类系统指令——那些归网关的小量。
 """
 from __future__ import annotations
@@ -79,7 +82,7 @@ def unread() -> list[dict]:
     return rows
 
 
-def build_prompt(text: str, ts: str, media: list[str] | none = None) -> str:
+def build_prompt(text: str, ts: str, media: list[str] | None = None) -> str:
     parts = [f"【微信消息 · {ts}】", text]
     if media:
         parts.append(f"\n【对方发来 {len(media)} 张图片，已解密落盘，用 Read 工具直接看文件】：")
