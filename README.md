@@ -69,3 +69,13 @@ python -m venv .venv
 - ClawBot 单会话连续发送有配额，实测第 4 条起 `prepare failed`，所以回复强制压成一条、限 1200 字。
 - token 过期要重新 `wechat_push.py login` 扫码。
 - 本仓库路径按 `D:\Tools\wechat-bridge` 写死，换机器要改 `ROOT` / `DOUBAO_EXE`。
+
+## 微信常驻会话（钉死的固定会话）
+
+默认不再用 `-c` 续接目录里最近一条会话（那样会被巡检/其他会话抢位，导致重复回复）。
+
+- `bridge_session.json` 记录 `session_id`，微信默认聊天永远 `--resume` 这条；
+- 首次创建：在工作目录 `bridge_home\` 里新建一条会话，提示词写明「只收发微信、不跑巡检」；
+- `session_router.pinned()` 读取，`wx_agent.handle()` 无手动切换时走它；
+- 常驻会话被归档/删除时自动解除钉定并退回目录会话，回复里会带提示行；
+- 想换别的会话照旧发「列表 / 用 3」，发「默认」退回常驻会话。
