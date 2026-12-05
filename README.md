@@ -1,4 +1,4 @@
-# doubao-wechat-bridge
+# doubao-wechat-bridge 微信接入豆包
 
 把豆包 CLI 接进微信，做成一整套能用的双向通道：微信发消息 → 豆包 agent 跑一轮 → 结果推回微信；图片两个方向都能走；豆包里的任意会话都能从微信切进去接着聊。
 
