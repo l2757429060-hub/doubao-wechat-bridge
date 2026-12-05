@@ -105,6 +105,8 @@ def list_sessions(refresh: bool = False, limit: int = LIST_LIMIT) -> list[dict]:
             )
         except Exception:
             pass
+    elif err:
+        pass
     return rows
 
 
