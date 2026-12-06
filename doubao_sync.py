@@ -64,17 +64,101 @@ _ensure_venv()
 
 
 def _load_push_config() -> dict:
-    """可选的第三方稳定通道配置（PushPlus）。
+    """推送通道配置（push_config.json）。
 
-    push_config.json 示例：
-    {"primary": "clawbot", "pushplus_token": "xxx", "title": "豆包助手"}
-    primary=pushplus 时先走 PushPlus；否则 ClawBot 被拒后用它兜底。
+    示例：
+    {
+      "primary": "wecom",
+      "wecom": {"corpid": "ww...", "secret": "...", "agentid": 1000002, "touser": "@all"},
+      "pushplus_token": "",
+      "title": "豆包助手"
+    }
+    primary 指定首选通道；失败后按 wecom → clawbot → pushplus 依次兜底，
+    全失败才落 outbox 离线队列。
     """
     try:
         data = json.loads(PUSH_CONFIG.read_text("utf-8"))
         return data if isinstance(data, dict) else {}
     except Exception:
         return {}
+
+
+WECOM_TOKEN_CACHE = ROOT / "push_token_cache.json"
+
+
+def _wecom_token(wecom: dict) -> str:
+    """企业微信 access_token，带本地缓存（有效期 7200s，提前 5 分钟换新）。"""
+    import time as _time
+    import urllib.parse
+    import urllib.request
+
+    corpid = (wecom.get("corpid") or "").strip()
+    secret = (wecom.get("secret") or "").strip()
+    if not corpid or not secret:
+        raise RuntimeError("未配置 wecom.corpid / wecom.secret")
+    now = int(_time.time())
+    try:
+        cache = json.loads(WECOM_TOKEN_CACHE.read_text("utf-8"))
+    except Exception:
+        cache = {}
+    key = corpid + ":" + secret[-6:]
+    hit = cache.get(key) or {}
+    if hit.get("token") and int(hit.get("expires_at", 0)) > now + 300:
+        return hit["token"]
+
+    qs = urllib.parse.urlencode({"corpid": corpid, "corpsecret": secret})
+    with urllib.request.urlopen(
+        f"https://qyapi.weixin.qq.com/cgi-bin/gettoken?{qs}", timeout=15
+    ) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    if data.get("errcode") != 0:
+        raise RuntimeError(f"gettoken 失败 errcode={data.get('errcode')} {data.get('errmsg')}")
+    token = data["access_token"]
+    cache[key] = {"token": token, "expires_at": now + int(data.get("expires_in", 7200))}
+    try:
+        WECOM_TOKEN_CACHE.write_text(json.dumps(cache), "utf-8")
+    except Exception:
+        pass
+    return token
+
+
+def _wecom_send(text: str, cfg: dict) -> tuple[bool, str]:
+    """企业微信自建应用消息：不限条数（官方限每分钟 20 条），无需实名付费。"""
+    import urllib.request
+
+    wecom = cfg.get("wecom") or {}
+    agentid = wecom.get("agentid")
+    if not agentid:
+        return False, "未配置 wecom.agentid"
+    try:
+        token = _wecom_token(wecom)
+    except Exception as exc:  # noqa: BLE001
+        return False, f"{type(exc).__name__}: {exc}"
+
+    payload = json.dumps(
+        {
+            "touser": (wecom.get("touser") or "@all").strip(),
+            "msgtype": "text",
+            "agentid": int(agentid),
+            "text": {"content": text},
+            "safe": 0,
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        f"https://qyapi.weixin.qq.com/cgi-bin/message/send?access_token={token}",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        return False, f"{type(exc).__name__}: {exc}"
+    if data.get("errcode") == 0:
+        return True, "ok"
+    return False, f"errcode={data.get('errcode')} {data.get('errmsg')}"
 
 
 def _pushplus_send(text: str, cfg: dict) -> tuple[bool, str]:
@@ -120,6 +204,29 @@ def _save_acked(acked: list[str]) -> None:
     )
 
 
+def _clawbot_send(text: str) -> tuple[bool, str]:
+    from wechat_push import do_send
+
+    rc = asyncio.run(do_send(text))
+    return (rc == 0), ("" if rc == 0 else "ClawBot 被拒或异常")
+
+
+def _channel_order(cfg: dict) -> list[str]:
+    """主通道优先，其余按固定顺序兜底。"""
+    has_wecom = bool((cfg.get("wecom") or {}).get("agentid"))
+    has_pp = bool((cfg.get("pushplus_token") or "").strip())
+    base = ["clawbot"]
+    if has_wecom:
+        base.append("wecom")
+    if has_pp:
+        base.append("pushplus")
+    primary = (cfg.get("primary") or "clawbot").strip().lower()
+    if primary in base:
+        base.remove(primary)
+        base.insert(0, primary)
+    return base
+
+
 def cmd_push(text: str) -> int:
     text = (text or "").strip()
     if not text:
@@ -129,40 +236,28 @@ def cmd_push(text: str) -> int:
         text = text[: MAX_CHARS - 12].rstrip() + "\n…（全文见豆包客户端）"
 
     cfg = _load_push_config()
-    pp_token = (cfg.get("pushplus_token") or "").strip()
-    pp_primary = (cfg.get("primary") or "clawbot").strip().lower() == "pushplus"
-
-    # 可选：PushPlus 作为主通道（不受 ClawBot 会话窗口/配额影响）
-    if pp_primary and pp_token:
-        ok, err = _pushplus_send(text, cfg)
+    errors = []
+    for ch in _channel_order(cfg):
+        if ch == "wecom":
+            ok, err = _wecom_send(text, cfg)
+        elif ch == "pushplus":
+            ok, err = _pushplus_send(text, cfg)
+        else:
+            ok, err = _clawbot_send(text)
         if ok:
-            print("[pushplus] 已发送")
+            print(f"[{ch}] 已发送")
             return 0
-        print(f"[pushplus] 主通道失败，转 ClawBot: {err}", file=sys.stderr)
+        errors.append(f"{ch}: {err}")
+        print(f"[{ch}] 未发出 -> {err}", file=sys.stderr)
 
-    from wechat_push import do_send
-
-    rc = asyncio.run(do_send(text))
-    if rc == 0:
-        return 0
-
-    # ClawBot 被配额/会话窗口拒绝（如 prepare failed）：若配了 PushPlus，
-    # 先用它即时兜底，避免等用户发微信激活；PushPlus 也不可用再落离线队列。
-    if pp_token:
-        ok, err = _pushplus_send(text, cfg)
-        if ok:
-            print("[pushplus] ClawBot 未发出，已由 PushPlus 兜底发送", file=sys.stderr)
-            return 0
-        print(f"[pushplus] 兜底通道也失败: {err}", file=sys.stderr)
-
-    # 落本地队列，cmd_bot 在收到下一条微信刷新 context/配额、或退避
-    # 到期后自动补发。
+    # 所有通道都失败：落本地队列，cmd_bot 在收到下一条微信刷新
+    # context/配额、或退避到期后自动补发。
     try:
         import outbox
 
         oid = outbox.enqueue(text)
         print(
-            f"[outbox] 本次未发出，已存入离线队列(id={oid})；"
+            f"[outbox] 本次未发出({'; '.join(errors)})，已存入离线队列(id={oid})；"
             "给 ClawBot 发条微信激活后会自动补发。",
             file=sys.stderr,
         )
@@ -274,6 +369,7 @@ def cmd_status() -> int:
     except Exception:
         pass
     cfg = _load_push_config()
+    wecom = cfg.get("wecom") or {}
     print(
         json.dumps(
             {
@@ -281,8 +377,11 @@ def cmd_status() -> int:
                 "login_user_id": (account or {}).get("user_id"),
                 "inbox_total": total,
                 "inbox_unread": unread,
+                "channels": _channel_order(cfg),
+                "wecom_configured": bool(wecom.get("agentid")),
+                "wecom_touser": wecom.get("touser") or "@all",
                 "pushplus_configured": bool((cfg.get("pushplus_token") or "").strip()),
-                "pushplus_primary": (cfg.get("primary") or "clawbot").lower() == "pushplus",
+                "primary": (cfg.get("primary") or "clawbot"),
                 "inbox_file": str(INBOX_FILE),
                 "checked_at": datetime.now().isoformat(timespec="seconds"),
             },
@@ -291,6 +390,24 @@ def cmd_status() -> int:
         )
     )
     return 0
+
+
+def cmd_test() -> int:
+    """逐个通道推一条测试消息，用于开通后自检。"""
+    cfg = _load_push_config()
+    stamp = datetime.now().strftime("%H:%M:%S")
+    rc = 0
+    for ch in _channel_order(cfg):
+        text = f"【通道自检 {stamp}】来自 {ch} 通道的测试消息。"
+        if ch == "wecom":
+            ok, err = _wecom_send(text, cfg)
+        elif ch == "pushplus":
+            ok, err = _pushplus_send(text, cfg)
+        else:
+            ok, err = _clawbot_send(text)
+        print(f"{ch}: {'OK' if ok else 'FAIL ' + err}")
+        rc = rc or (0 if ok else 1)
+    return rc
 
 
 def main() -> int:
@@ -309,6 +426,8 @@ def main() -> int:
 
     sub.add_parser("status")
 
+    sub.add_parser("test")
+
     args = p.parse_args()
     if args.cmd == "push":
         if args.image:
@@ -319,6 +438,8 @@ def main() -> int:
         return cmd_inbox(args.peek)
     if args.cmd == "sessions":
         return cmd_sessions()
+    if args.cmd == "test":
+        return cmd_test()
     return cmd_status()
 
 
