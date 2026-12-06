@@ -376,12 +376,22 @@ async def main_loop(once: bool = False) -> int:
             except (urllib.error.URLError, ConnectionError) as exc:
                 log(f"网关不可用: {exc}")
                 append_inbox(mid, text, "chat_fallback", media_paths)
-                await send_text(acc, "选股网关没启动。先在电脑上运行 webui\\start_webui.bat，再发一次。")
+                # wx_agent 活着时它会接这条 inbox 并回复；这边再补一句就变成一问两答。
+                if not wx_agent_alive():
+                    await send_text(
+                        acc,
+                        "选股网关没启动。先在电脑上运行 webui\\start_webui.bat，再发一次。",
+                    )
+                else:
+                    log("wx_agent 在线，交它兜底，不补发网关提示")
                 continue
             except Exception as exc:
                 log(f"网关调用失败: {type(exc).__name__}: {exc}")
                 append_inbox(mid, text, "chat_fallback", media_paths)
-                await send_text(acc, f"网关调用失败: {type(exc).__name__}")
+                if not wx_agent_alive():
+                    await send_text(acc, f"网关调用失败: {type(exc).__name__}")
+                else:
+                    log("wx_agent 在线，交它兜底，不补发错误提示")
                 continue
 
             action = result.get("action", "ignore")
