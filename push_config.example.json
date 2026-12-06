@@ -1,5 +1,11 @@
 {
-  "primary": "clawbot",
+  "primary": "wecom",
+  "wecom": {
+    "corpid": "",
+    "secret": "",
+    "agentid": 0,
+    "touser": "@all"
+  },
   "pushplus_token": "",
   "title": "豆包助手"
 }

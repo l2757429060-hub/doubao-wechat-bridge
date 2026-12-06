@@ -35,5 +35,6 @@ outbox.jsonl
 outbox.jsonl.tmp
 outbox_state.json
 
-# 第三方推送密钥（PushPlus token 等）
+# 第三方推送密钥（PushPlus token / 企业微信 secret）与 token 缓存
 push_config.json
+push_token_cache.json
