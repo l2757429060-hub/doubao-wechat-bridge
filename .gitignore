@@ -29,3 +29,11 @@ tmp_*.py
 .venv/
 __pycache__/
 *.pyc
+
+# 离线推送队列（含消息正文）与退避状态
+outbox.jsonl
+outbox.jsonl.tmp
+outbox_state.json
+
+# 第三方推送密钥（PushPlus token 等）
+push_config.json
